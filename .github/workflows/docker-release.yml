@@ -76,7 +76,9 @@ jobs:
           push: true
           platforms: ${{ inputs.platforms }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Low-trust workflow_run cascades get read-only GHA cache tokens;
+          # a denied cache save must not fail the image build.
+          cache-to: type=gha,mode=max,ignore-error=true
           build-args: |
             ACTUAL_API_VERSION=${{ steps.apiver.outputs.version }}
             GIT_SHA=${{ github.sha }}
