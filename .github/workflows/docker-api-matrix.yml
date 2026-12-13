@@ -38,6 +38,8 @@ concurrency:
 jobs:
   matrix:
     runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
     outputs:
       matrix: ${{ steps.versions.outputs.matrix }}
       max_version: ${{ steps.versions.outputs.max_version }}
@@ -75,6 +77,8 @@ jobs:
   build:
     needs: matrix
     runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
     # On scheduled runs, skip if matrix unchanged (cache hit)
     if: ${{ github.event_name != 'schedule' || needs.matrix.outputs.cache_hit != 'true' }}
     strategy:
@@ -108,7 +112,15 @@ jobs:
           max-version: ${{ needs.matrix.outputs.max_version }}
           include-latest: true
 
+      # First attempt uses the GHA cache. The blob store behind it can lose
+      # blobs that the cache index still references (BlobNotFound), which then
+      # fails every cached import until caches are purged by hand. If the
+      # cached build fails, retry once cold so a corrupt cache can never wedge
+      # the builds. Genuine build errors fail the retry too, so nothing is
+      # masked.
       - name: Build and push (api matrix)
+        id: build
+        continue-on-error: true
         uses: docker/build-push-action@v6
         with:
           context: ${{ inputs['context'] }}
@@ -118,6 +130,22 @@ jobs:
           cache-from: type=gha
           # Low-trust workflow_run cascades get read-only GHA cache tokens;
           # a denied cache save must not fail the image build.
+          cache-to: type=gha,mode=max,ignore-error=true
+          build-args: |
+            ACTUAL_API_VERSION=${{ matrix.ver }}
+            GIT_SHA=${{ github.sha }}
+            APP_VERSION=${{ steps.appver.outputs.version }}
+            ${{ inputs['build-args-extra'] }}
+          tags: ${{ steps.taglist.outputs.list }}
+
+      - name: Rebuild without GHA cache (cached build failed)
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs['context'] }}
+          file: ${{ inputs['dockerfile'] }}
+          push: true
+          platforms: ${{ inputs['platforms'] }}
           cache-to: type=gha,mode=max,ignore-error=true
           build-args: |
             ACTUAL_API_VERSION=${{ matrix.ver }}
